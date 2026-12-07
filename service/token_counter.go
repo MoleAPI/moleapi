@@ -131,6 +131,9 @@ func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relayco
 		if file.Source == nil {
 			continue
 		}
+		if info != nil && info.GetChannelType() == constant.ChannelTypeVertexAi && file.Source.IsURL() && file.FileType == types.FileTypeVideo {
+			continue
+		}
 
 		// 如果文件类型未知且需要获取，通过 MIME 类型检测
 		if file.FileType == "" || (file.Source.IsURL() && shouldFetchFiles) {

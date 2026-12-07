@@ -56,3 +56,11 @@ func TestRelayInfoConvOptionsGeminiJSONSchemaSupport(t *testing.T) {
 		})
 	}
 }
+
+func TestRelayInfoConvOptionsPreservesFileURLsOnlyForVertex(t *testing.T) {
+	vertex := (&RelayInfo{ChannelMeta: &ChannelMeta{ChannelType: constant.ChannelTypeVertexAi}}).ConvOptions()
+	assert.True(t, vertex.Gemini.PreserveFileURLs)
+
+	gemini := (&RelayInfo{ChannelMeta: &ChannelMeta{ChannelType: constant.ChannelTypeGemini}}).ConvOptions()
+	assert.False(t, gemini.Gemini.PreserveFileURLs)
+}
