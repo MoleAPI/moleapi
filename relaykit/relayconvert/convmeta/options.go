@@ -67,6 +67,9 @@ type ClaudeOptions struct {
 }
 
 type GeminiOptions struct {
+	// PreserveFileURLs lets a host that has verified upstream URL support keep
+	// public media URLs as fileData instead of downloading them into inlineData.
+	PreserveFileURLs bool
 	// ThinkingAdapterEnabled is the host thinking-suffix adapter toggle. The
 	// host and gemini_chat request conversion pass it to
 	// reasoning.ParseGeminiModelSuffix, so -thinking, -nothinking,

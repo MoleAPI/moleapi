@@ -3,6 +3,9 @@ package oaichat
 import (
 	"errors"
 	"fmt"
+	"mime"
+	"net/url"
+	"path"
 	"strings"
 
 	"context"
@@ -13,6 +16,7 @@ import (
 	sharedgemini "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/shared/gemini"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
+	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
 func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto.GeneralOpenAIRequest, info convmeta.Meta) (*dto.GeminiChatRequest, error) {
@@ -300,6 +304,10 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 				if source == nil {
 					continue
 				}
+				if fileData := geminiFileDataFromURL(opts, part, source); fileData != nil {
+					parts = append(parts, dto.GeminiPart{FileData: fileData})
+					continue
+				}
 				base64Data, mimeType, err := relaymedia.ResolveBase64Data(c, source, "formatting image for Gemini")
 				if err != nil {
 					return nil, fmt.Errorf("get file data from '%s' failed: %w", source.GetIdentifier(), err)
@@ -342,4 +350,34 @@ func OpenAIChatRequestToGeminiGenerateContent(c context.Context, textRequest dto
 	}
 
 	return &geminiRequest, nil
+}
+
+func geminiFileDataFromURL(opts *convmeta.Options, part dto.MediaContent, source types.FileSource) *dto.GeminiFileData {
+	if opts == nil || !opts.Gemini.PreserveFileURLs || !source.IsURL() {
+		return nil
+	}
+
+	mimeType := ""
+	if part.Type == dto.ContentTypeImageURL {
+		if image := part.GetImageMedia(); image != nil {
+			mimeType = image.MimeType
+		}
+	}
+	if mimeType == "" && part.Type == dto.ContentTypeFile {
+		if file := part.GetFile(); file != nil {
+			mimeType = mime.TypeByExtension(path.Ext(file.FileName))
+		}
+	}
+	if mimeType == "" {
+		parsed, err := url.Parse(source.GetRawData())
+		if err != nil {
+			return nil
+		}
+		mimeType = mime.TypeByExtension(path.Ext(parsed.Path))
+	}
+	if mimeType == "" {
+		return nil
+	}
+
+	return &dto.GeminiFileData{MimeType: mimeType, FileUri: source.GetRawData()}
 }

@@ -3,7 +3,10 @@ package dto
 import (
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -229,6 +232,15 @@ func (r *GeneralOpenAIRequest) GetTokenCountMeta() *types.TokenCountMeta {
 						meta.FileType = types.FileTypeAudio
 					case ContentTypeFile:
 						meta.FileType = types.FileTypeFile
+						if file := m.GetFile(); file != nil {
+							filePath := file.FileName
+							if parsed, err := url.Parse(file.FileData); err == nil && parsed.Path != "" {
+								filePath = parsed.Path
+							}
+							if strings.HasPrefix(mime.TypeByExtension(path.Ext(filePath)), "video/") {
+								meta.FileType = types.FileTypeVideo
+							}
+						}
 					case ContentTypeVideoUrl:
 						meta.FileType = types.FileTypeVideo
 					}

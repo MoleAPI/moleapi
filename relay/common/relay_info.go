@@ -983,6 +983,7 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 			DefaultMaxTokens:                      claudeSettings.GetDefaultMaxTokens,
 		},
 		Gemini: convmeta.GeminiOptions{
+			PreserveFileURLs:                      channelType == constant.ChannelTypeVertexAi,
 			ThinkingAdapterEnabled:                geminiSettings.ThinkingAdapterEnabled,
 			ThinkingAdapterBudgetTokensPercentage: geminiSettings.ThinkingAdapterBudgetTokensPercentage,
 			FunctionCallThoughtSignatureEnabled:   geminiSettings.FunctionCallThoughtSignatureEnabled,
