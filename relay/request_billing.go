@@ -54,6 +54,17 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 		return safetyErr
 	}
 
+	if meta != nil {
+		for _, file := range meta.Files {
+			if file != nil && file.Source != nil && file.Source.IsURL() {
+				if fundErr := service.RequirePositiveBillingFunding(c, info); fundErr != nil {
+					return fundErr
+				}
+				break
+			}
+		}
+	}
+
 	tokens, err := service.EstimateRequestToken(c, meta, info)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeCountTokenFailed)
@@ -68,7 +79,8 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 		logger.LogInfo(c, common.LogText("model %s is free, skipping pre-consume", info.OriginModelName))
 		return nil
 	}
-	return service.PreConsumeBilling(c, priceData.QuotaToPreConsume, info)
+	quotaToPreConsume := service.ApplyLowBalancePreConsumeFloor(c, info, priceData.QuotaToPreConsume)
+	return service.PreConsumeBilling(c, quotaToPreConsume, info)
 }
 
 // RefundFailedRequestBilling applies the common final-failure policy after all

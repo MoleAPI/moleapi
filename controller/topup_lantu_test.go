@@ -99,10 +99,14 @@ func runLanTuNotify(t *testing.T, tradeNo string, overrides map[string]string) *
 		"total_fee":    "1.25",
 	}
 	payChannel := "wxpay"
+	signOverride, hasSignOverride := overrides["sign"]
 	for key, value := range overrides {
-		if key == "pay_channel" {
+		switch key {
+		case "pay_channel":
 			payChannel = value
-		} else {
+		case "sign":
+			continue
+		default:
 			params[key] = value
 		}
 	}
@@ -111,7 +115,11 @@ func runLanTuNotify(t *testing.T, tradeNo string, overrides map[string]string) *
 		form.Set(key, value)
 	}
 	form.Set("pay_channel", payChannel)
-	form.Set("sign", common.GenerateLanTuSignature(params, setting.LantuSecretKey))
+	if hasSignOverride {
+		form.Set("sign", signOverride)
+	} else {
+		form.Set("sign", common.GenerateLanTuSignature(params, setting.LantuSecretKey))
+	}
 
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
@@ -129,6 +137,7 @@ func createLanTuTestUserAndTopUp(t *testing.T, db *gorm.DB, userID int, tradeNo 
 		Username: "lantu-user-" + tradeNo,
 		Password: "password123",
 		Group:    "default",
+		AffCode:  "aff-" + tradeNo,
 		Status:   common.UserStatusEnabled,
 		Quota:    10,
 	}).Error)
@@ -192,6 +201,36 @@ func TestLanTuNotifySettlesLegacyPendingOrderOnce(t *testing.T) {
 	var logCount int64
 	require.NoError(t, db.Model(&model.Log{}).Where("user_id = ? AND type = ?", 701, model.LogTypeTopup).Count(&logCount).Error)
 	assert.EqualValues(t, 1, logCount)
+}
+
+func TestLanTuNotifyRejectsCallbackBeforeSettlement(t *testing.T) {
+	db := setupLanTuControllerTest(t)
+	createLanTuTestUserAndTopUp(t, db, 770, "lantu-reject-missing", model.PaymentProviderLanTu)
+	createLanTuTestUserAndTopUp(t, db, 771, "lantu-reject-sign", model.PaymentProviderLanTu)
+	createLanTuTestUserAndTopUp(t, db, 772, "lantu-reject-rate", model.PaymentProviderLanTu)
+	queryCount := 0
+	installLanTuTransport(t, func(*http.Request) (*http.Response, error) {
+		queryCount++
+		return lanTuHTTPResponse(t, paidLanTuQueryResponse("unused", nil)), nil
+	})
+
+	setting.LantuMchID = ""
+	setting.LantuSecretKey = ""
+	assert.Equal(t, "FAIL", runLanTuNotify(t, "lantu-reject-missing", nil).Body.String())
+
+	setting.LantuMchID = "merchant-test"
+	setting.LantuSecretKey = "secret-test"
+	assert.Equal(t, "FAIL", runLanTuNotify(t, "lantu-reject-missing", map[string]string{"timestamp": ""}).Body.String())
+	assert.Equal(t, "FAIL", runLanTuNotify(t, "lantu-reject-sign", map[string]string{"sign": "invalid"}).Body.String())
+
+	require.True(t, reserveLanTuQuery("lantu-reject-rate", time.Now()))
+	assert.Equal(t, "FAIL", runLanTuNotify(t, "lantu-reject-rate", nil).Body.String())
+	assert.Zero(t, queryCount)
+	for _, tradeNo := range []string{"lantu-reject-missing", "lantu-reject-sign", "lantu-reject-rate"} {
+		topUp := model.GetTopUpByTradeNo(tradeNo)
+		require.NotNil(t, topUp)
+		assert.Equal(t, common.TopUpStatusPending, topUp.Status)
+	}
 }
 
 func TestLanTuNotifyRejectsMismatchedPaymentFacts(t *testing.T) {

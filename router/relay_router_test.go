@@ -124,3 +124,28 @@ func setupRelayRouterTestDB(t *testing.T) {
 		}
 	})
 }
+
+func TestMidjourneyImageRequiresTokenAuthAndRelayCORSExcludesCredentials(t *testing.T) {
+	setupRelayRouterTestDB(t)
+
+	engine := gin.New()
+	SetRelayRouter(engine)
+
+	for _, path := range []string{"/mj/image/123456", "/fast/mj/image/123456"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Origin", "https://evil.example")
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusUnauthorized, rec.Code, path)
+		assert.NotEqual(t, "true", rec.Header().Get("Access-Control-Allow-Credentials"), path)
+	}
+
+	// Unrelated routes registered after SetRelayRouter must not inherit wildcard CORS.
+	engine.GET("/non-relay-check", func(c *gin.Context) { c.Status(http.StatusOK) })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/non-relay-check", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"))
+}
