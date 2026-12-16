@@ -295,10 +295,12 @@ func lanTuPostForm(ctx context.Context, path string, form url.Values, result any
 func LanTuPayNotify(c *gin.Context) {
 	config := getLanTuConfig()
 	if config == nil {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=webhook_unconfigured path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		c.String(http.StatusOK, "FAIL")
 		return
 	}
 	if err := c.Request.ParseForm(); err != nil {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=parse_form_failed path=%q client_ip=%s error=%q", c.Request.URL.Path, c.ClientIP(), err.Error()))
 		c.String(http.StatusOK, "FAIL")
 		return
 	}
@@ -316,16 +318,28 @@ func LanTuPayNotify(c *gin.Context) {
 	}
 	for _, value := range signedParams {
 		if value == "" {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=missing_params path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
 			c.String(http.StatusOK, "FAIL")
 			return
 		}
 	}
-	if signedParams["code"] != "0" || signedParams["mch_id"] != config.mchID ||
-		!common.VerifyLanTuSignature(signedParams, form.Get("sign"), config.secretKey) {
+	if signedParams["code"] != "0" {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=invalid_code path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
+		c.String(http.StatusOK, "FAIL")
+		return
+	}
+	if signedParams["mch_id"] != config.mchID {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=merchant_mismatch path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
+		c.String(http.StatusOK, "FAIL")
+		return
+	}
+	if !common.VerifyLanTuSignature(signedParams, form.Get("sign"), config.secretKey) {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=invalid_signature path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
 		c.String(http.StatusOK, "FAIL")
 		return
 	}
 	if payChannel := strings.TrimSpace(form.Get("pay_channel")); payChannel != "" && payChannel != "wxpay" {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=invalid_pay_channel path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
 		c.String(http.StatusOK, "FAIL")
 		return
 	}
@@ -333,7 +347,13 @@ func LanTuPayNotify(c *gin.Context) {
 	LockOrder(outTradeNo)
 	defer UnlockOrder(outTradeNo)
 	topUp := model.GetTopUpByTradeNo(outTradeNo)
-	if !validLanTuTopUp(topUp) || !lanTuMoneyMatches(topUp.Money, signedParams["total_fee"]) {
+	if !validLanTuTopUp(topUp) {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=invalid_order path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
+		c.String(http.StatusOK, "FAIL")
+		return
+	}
+	if !lanTuMoneyMatches(topUp.Money, signedParams["total_fee"]) {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=amount_mismatch path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
 		c.String(http.StatusOK, "FAIL")
 		return
 	}
@@ -343,6 +363,7 @@ func LanTuPayNotify(c *gin.Context) {
 		return
 	}
 	if !reserveLanTuQuery(outTradeNo, time.Now()) {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("蓝兔支付 webhook 被拒绝 reason=query_rate_limited path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
 		c.String(http.StatusOK, "FAIL")
 		return
 	}

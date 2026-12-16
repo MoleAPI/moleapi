@@ -11,6 +11,7 @@ import (
 	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -144,11 +145,18 @@ func SubscriptionRequestEpay(c *gin.Context) {
 }
 
 func SubscriptionEpayNotify(c *gin.Context) {
+	if !isEpayWebhookEnabled() {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 webhook 被拒绝 reason=webhook_disabled path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
+		_, _ = c.Writer.Write([]byte("fail"))
+		return
+	}
+
 	var params map[string]string
 
 	if c.Request.Method == "POST" {
 		// POST 请求：从 POST body 解析参数
 		if err := c.Request.ParseForm(); err != nil {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 webhook 被拒绝 reason=parse_form_failed path=%q client_ip=%s error=%q", c.Request.URL.Path, c.ClientIP(), err.Error()))
 			_, _ = c.Writer.Write([]byte("fail"))
 			return
 		}
@@ -164,22 +172,31 @@ func SubscriptionEpayNotify(c *gin.Context) {
 		}, map[string]string{})
 	}
 
+	outTradeNo := params["out_trade_no"]
 	if len(params) == 0 {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 webhook 被拒绝 reason=empty_params path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
 
 	client := GetEpayClient()
 	if client == nil {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 webhook 被拒绝 reason=client_uninitialized path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
 	if !hasExpectedEpayMerchant(params) {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 webhook 被拒绝 reason=merchant_mismatch path=%q client_ip=%s out_trade_no=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo))
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
 	verifyInfo, err := client.Verify(params)
 	if err != nil || verifyInfo == nil || !verifyInfo.VerifyStatus {
+		if err != nil {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 webhook 被拒绝 reason=verify_failed path=%q client_ip=%s out_trade_no=%q verify_error=%q", c.Request.URL.Path, c.ClientIP(), outTradeNo, err.Error()))
+		} else {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 webhook 被拒绝 reason=verify_failed path=%q client_ip=%s out_trade_no=%q verify_status=false", c.Request.URL.Path, c.ClientIP(), outTradeNo))
+		}
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
