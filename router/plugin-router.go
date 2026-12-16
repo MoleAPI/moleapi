@@ -272,11 +272,21 @@ func (b *pluginGenerationBuilder) buildInnerEngine(generation *jsplugin.RoutingG
 	if err = b.configure(engine); err != nil {
 		return nil, "", err
 	}
+	relayCORS := middleware.RelayCORS()
 	engine.Use(importPluginDispatchState())
+	engine.Use(func(c *gin.Context) {
+		if c.FullPath() != "" && c.Writer.Header().Get("Access-Control-Allow-Origin") == "" {
+			relayCORS(c)
+		}
+	})
 	engine.Use(pluginRouteRecovery())
 	engine.Use(middleware.BodyStorageCleanup())
 	engine.NoMethod(func(c *gin.Context) {
 		markPluginRouteHit(c)
+		if c.Request.Method == http.MethodOptions && c.GetHeader("Origin") != "" {
+			relayCORS(c)
+			return
+		}
 		generation := uint64(0)
 		if state, _ := c.Request.Context().Value(pluginDispatchStateKey{}).(*pluginDispatchState); state != nil && state.generation != nil {
 			generation = state.generation.Number

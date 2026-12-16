@@ -915,3 +915,38 @@ func TestSecurityRoutesDisableCachingBeforeAuthentication(t *testing.T) {
 		})
 	}
 }
+
+func TestPluginOwnedRouteSupportsRelayCORSPreflightAndRequests(t *testing.T) {
+	plugin := compileRouterPlugin(t, "cors-plugin", "1.0.0", `[
+		{method: "POST", path: "/kling/v1/videos", type: "submit"}
+	]`)
+	outer, registry := newPluginRouterTest(t, []*jsplugin.LoadedPlugin{plugin}, testPluginRouteHandlers(
+		func(c *gin.Context, _ *jsplugin.RoutingGeneration, _ jsplugin.RouteBinding) {
+			c.String(http.StatusOK, "ok")
+		},
+	))
+	outer.NoRoute(
+		(&pluginRouteDispatcher{registry: registry}).dispatch,
+		func(c *gin.Context) { c.String(http.StatusNotFound, "fallback") },
+	)
+
+	preflightRec := httptest.NewRecorder()
+	preflightReq := httptest.NewRequest(http.MethodOptions, "/kling/v1/videos", nil)
+	preflightReq.Header.Set("Origin", "https://byok.gpt-image.vip")
+	preflightReq.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	preflightReq.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
+	outer.ServeHTTP(preflightRec, preflightReq)
+	require.Equal(t, http.StatusNoContent, preflightRec.Code)
+	assert.Equal(t, "*", preflightRec.Header().Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, preflightRec.Header().Get("Access-Control-Allow-Credentials"))
+	assert.Contains(t, preflightRec.Header().Get("Access-Control-Allow-Headers"), "Authorization")
+
+	postRec := httptest.NewRecorder()
+	postReq := httptest.NewRequest(http.MethodPost, "/kling/v1/videos", strings.NewReader("{}"))
+	postReq.Header.Set("Origin", "https://byok.gpt-image.vip")
+	outer.ServeHTTP(postRec, postReq)
+	require.Equal(t, http.StatusOK, postRec.Code)
+	assert.Equal(t, "ok", postRec.Body.String())
+	assert.Equal(t, "*", postRec.Header().Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, postRec.Header().Get("Access-Control-Allow-Credentials"))
+}
