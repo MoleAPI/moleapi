@@ -2,75 +2,115 @@ production:
   push:
     - services:
         - docker
-      docker:
-        image: docker:24.0.9
       stages:
-        - name: docker-build-versioned
+        - name: docker-build-and-push-versioned
           script:
+            - set -eu
             - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+            - export CACHE_REF="${IMAGE}:buildcache"
             - export VERSION_TAG="$(tr -d '\r\n' < VERSION)"
             - if [ -z "${VERSION_TAG}" ]; then export VERSION_TAG="${CNB_COMMIT_SHORT:-nosha}"; fi
-            - docker build -f ./Dockerfile --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" -t "${IMAGE}:${VERSION_TAG}" .
-        - name: docker-push-versioned
-          script:
-            - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
-            - export VERSION_TAG="$(tr -d '\r\n' < VERSION)"
-            - if [ -z "${VERSION_TAG}" ]; then export VERSION_TAG="${CNB_COMMIT_SHORT:-nosha}"; fi
-            - docker push "${IMAGE}:${VERSION_TAG}"
+            - docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
+            - |
+              if ! docker buildx inspect 2>/dev/null | grep -qE 'Driver:[[:space:]]+(docker-container|remote)|snapshotter'; then
+                docker buildx create --name cnb-cache-builder --driver docker-container --use
+              fi
+            - |
+              docker buildx build \
+                -f ./Dockerfile \
+                --platform linux/amd64 \
+                --provenance=false \
+                --sbom=false \
+                --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" \
+                --build-arg ENABLE_PGO="true" \
+                --cache-from "type=registry,ref=${CACHE_REF}" \
+                --cache-to "type=registry,ref=${CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true" \
+                -t "${IMAGE}:${VERSION_TAG}" \
+                --push .
   api_trigger_production_docker_build:
     - services:
         - docker
-      docker:
-        image: docker:24.0.9
       stages:
-        - name: docker-build-versioned
+        - name: docker-build-and-push-versioned
           script:
+            - set -eu
             - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+            - export CACHE_REF="${IMAGE}:buildcache"
             - export VERSION_TAG="$(tr -d '\r\n' < VERSION)"
             - if [ -z "${VERSION_TAG}" ]; then export VERSION_TAG="${CNB_COMMIT_SHORT:-nosha}"; fi
-            - docker build -f ./Dockerfile --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" -t "${IMAGE}:${VERSION_TAG}" .
-        - name: docker-push-versioned
-          script:
-            - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
-            - export VERSION_TAG="$(tr -d '\r\n' < VERSION)"
-            - if [ -z "${VERSION_TAG}" ]; then export VERSION_TAG="${CNB_COMMIT_SHORT:-nosha}"; fi
-            - docker push "${IMAGE}:${VERSION_TAG}"
+            - docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
+            - |
+              if ! docker buildx inspect 2>/dev/null | grep -qE 'Driver:[[:space:]]+(docker-container|remote)|snapshotter'; then
+                docker buildx create --name cnb-cache-builder --driver docker-container --use
+              fi
+            - |
+              docker buildx build \
+                -f ./Dockerfile \
+                --platform linux/amd64 \
+                --provenance=false \
+                --sbom=false \
+                --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" \
+                --build-arg ENABLE_PGO="true" \
+                --cache-from "type=registry,ref=${CACHE_REF}" \
+                --cache-to "type=registry,ref=${CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true" \
+                -t "${IMAGE}:${VERSION_TAG}" \
+                --push .
 dev:
   push:
     - services:
         - docker
-      docker:
-        image: docker:24.0.9
       stages:
-        - name: docker-build-dev
+        - name: docker-build-and-push-dev
           script:
+            - set -eu
             - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+            - export CACHE_REF="${IMAGE}:buildcache"
             - export DEV_TAG="dev"
             - export DEV_SHA_TAG="dev-${CNB_COMMIT_SHORT:-nosha}"
-            - docker build -f ./Dockerfile --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" -t "${IMAGE}:${DEV_TAG}" -t "${IMAGE}:${DEV_SHA_TAG}" .
-        - name: docker-push-dev
-          script:
-            - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
-            - export DEV_TAG="dev"
-            - export DEV_SHA_TAG="dev-${CNB_COMMIT_SHORT:-nosha}"
-            - docker push "${IMAGE}:${DEV_TAG}"
-            - docker push "${IMAGE}:${DEV_SHA_TAG}"
+            - docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
+            - |
+              if ! docker buildx inspect 2>/dev/null | grep -qE 'Driver:[[:space:]]+(docker-container|remote)|snapshotter'; then
+                docker buildx create --name cnb-cache-builder --driver docker-container --use
+              fi
+            - |
+              docker buildx build \
+                -f ./Dockerfile \
+                --platform linux/amd64 \
+                --provenance=false \
+                --sbom=false \
+                --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" \
+                --build-arg ENABLE_PGO="false" \
+                --cache-from "type=registry,ref=${CACHE_REF}" \
+                --cache-to "type=registry,ref=${CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true" \
+                -t "${IMAGE}:${DEV_TAG}" \
+                -t "${IMAGE}:${DEV_SHA_TAG}" \
+                --push .
   api_trigger_dev_docker_build:
     - services:
         - docker
-      docker:
-        image: docker:24.0.9
       stages:
-        - name: docker-build-dev
+        - name: docker-build-and-push-dev
           script:
+            - set -eu
             - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+            - export CACHE_REF="${IMAGE}:buildcache"
             - export DEV_TAG="dev"
             - export DEV_SHA_TAG="dev-${CNB_COMMIT_SHORT:-nosha}"
-            - docker build -f ./Dockerfile --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" -t "${IMAGE}:${DEV_TAG}" -t "${IMAGE}:${DEV_SHA_TAG}" .
-        - name: docker-push-dev
-          script:
-            - export IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
-            - export DEV_TAG="dev"
-            - export DEV_SHA_TAG="dev-${CNB_COMMIT_SHORT:-nosha}"
-            - docker push "${IMAGE}:${DEV_TAG}"
-            - docker push "${IMAGE}:${DEV_SHA_TAG}"
+            - docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
+            - |
+              if ! docker buildx inspect 2>/dev/null | grep -qE 'Driver:[[:space:]]+(docker-container|remote)|snapshotter'; then
+                docker buildx create --name cnb-cache-builder --driver docker-container --use
+              fi
+            - |
+              docker buildx build \
+                -f ./Dockerfile \
+                --platform linux/amd64 \
+                --provenance=false \
+                --sbom=false \
+                --build-arg COMMIT_SHA="${CNB_COMMIT_SHORT:-nosha}" \
+                --build-arg ENABLE_PGO="false" \
+                --cache-from "type=registry,ref=${CACHE_REF}" \
+                --cache-to "type=registry,ref=${CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true" \
+                -t "${IMAGE}:${DEV_TAG}" \
+                -t "${IMAGE}:${DEV_SHA_TAG}" \
+                --push .
