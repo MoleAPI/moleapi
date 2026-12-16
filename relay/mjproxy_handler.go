@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,6 +27,22 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func sanitizeMidjourneyImageContentType(raw string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "image/jpeg", true
+	}
+	mediaType, _, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(mediaType)) {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/avif":
+		return strings.ToLower(strings.TrimSpace(mediaType)), true
+	default:
+		return "", false
+	}
+}
 
 func RelayMidjourneyImage(c *gin.Context) {
 	taskId := c.Param("id")
@@ -77,20 +94,22 @@ func RelayMidjourneyImage(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		responseBody, _ := io.ReadAll(resp.Body)
 		c.JSON(resp.StatusCode, gin.H{
-			"error": string(responseBody),
+			"error": "upstream_image_error",
 		})
 		return
 	}
-	// 从Content-Type头获取MIME类型
-	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		// 如果无法确定内容类型，则默认为jpeg
-		contentType = "image/jpeg"
+	// 仅允许安全位图 MIME，拒绝 text/html、image/svg+xml 等可执行内容类型
+	contentType, ok := sanitizeMidjourneyImageContentType(resp.Header.Get("Content-Type"))
+	if !ok {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{
+			"error": "invalid_image_content_type",
+		})
+		return
 	}
-	// 设置响应的内容类型
 	c.Writer.Header().Set("Content-Type", contentType)
+	c.Writer.Header().Set("X-Content-Type-Options", "nosniff")
+	c.Writer.Header().Set("Content-Security-Policy", "sandbox")
 	// 将图片流式传输到响应体
 	_, err = io.Copy(c.Writer, resp.Body)
 	if err != nil {

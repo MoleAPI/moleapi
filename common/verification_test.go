@@ -88,3 +88,38 @@ func TestVerificationApplicationProcess(t *testing.T) {
 	require.Equal(t, "verify", operation)
 	require.True(t, VerifyCodeWithKey(key, "old-code", purpose))
 }
+
+func TestVerificationInvalidatesAfterMaxFailedAttempts(t *testing.T) {
+	previousRDB, previousEnabled := RDB, RedisEnabled
+	t.Cleanup(func() { RDB, RedisEnabled = previousRDB, previousEnabled })
+
+	t.Run("redis", func(t *testing.T) {
+		client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+		RDB = client
+		RedisEnabled = true
+		t.Cleanup(func() { _ = client.Close() })
+
+		key := "brute@example.invalid"
+		require.NoError(t, RegisterVerificationCodeWithKey(key, "123456", EmailVerificationPurpose))
+		for i := 0; i < MaxVerificationFailedAttempts-1; i++ {
+			assert.False(t, VerifyCodeWithKey(key, "000000", EmailVerificationPurpose))
+		}
+		// One last wrong attempt invalidates the stored code.
+		assert.False(t, VerifyCodeWithKey(key, "000000", EmailVerificationPurpose))
+		assert.False(t, VerifyCodeWithKey(key, "123456", EmailVerificationPurpose))
+
+		// Registering a new code resets the failure counter.
+		require.NoError(t, RegisterVerificationCodeWithKey(key, "654321", EmailVerificationPurpose))
+		assert.True(t, VerifyCodeWithKey(key, "654321", EmailVerificationPurpose))
+	})
+
+	t.Run("memory", func(t *testing.T) {
+		RedisEnabled = false
+		key := "brute-mem@example.invalid"
+		require.NoError(t, RegisterVerificationCodeWithKey(key, "abcdef", EmailVerificationPurpose))
+		for i := 0; i < MaxVerificationFailedAttempts; i++ {
+			assert.False(t, VerifyCodeWithKey(key, "wrong!", EmailVerificationPurpose))
+		}
+		assert.False(t, VerifyCodeWithKey(key, "abcdef", EmailVerificationPurpose))
+	})
+}
