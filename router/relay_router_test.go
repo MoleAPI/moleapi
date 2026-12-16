@@ -149,3 +149,65 @@ func TestMidjourneyImageRequiresTokenAuthAndRelayCORSExcludesCredentials(t *test
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"))
 }
+
+func TestRelayCORSPreflightAndHostProtocolRoutes(t *testing.T) {
+	setupRelayRouterTestDB(t)
+
+	engine := gin.New()
+	SetRelayRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+	SetVideoRouter(engine)
+	SetTaskRouter(engine)
+
+	preflightPaths := []string{
+		"/v1/images/generations",
+		"/v1/images/edits",
+		"/v1/chat/completions",
+		"/v1/responses",
+		"/v1/videos",
+		"/v1/tasks/demo",
+		"/v1beta/models/gemini-2.5-flash:generateContent",
+		"/v1beta/openai/chat/completions",
+		"/mj/submit/imagine",
+		"/fast/mj/image/123456",
+		"/dashboard/billing/usage",
+		"/api/usage/token/",
+		"/api/log/token",
+	}
+	for _, path := range preflightPaths {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodOptions, path, nil)
+		req.Header.Set("Origin", "https://byok.gpt-image.vip")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		req.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
+		engine.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusNoContent, rec.Code, path)
+		assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"), path)
+		assert.Empty(t, rec.Header().Get("Access-Control-Allow-Credentials"), path)
+		assert.Contains(t, rec.Header().Get("Access-Control-Allow-Methods"), http.MethodPost, path)
+		assert.Contains(t, rec.Header().Get("Access-Control-Allow-Headers"), "Authorization", path)
+	}
+
+	// Actual POST to /v1/images/generations (registered by SetTaskPluginProtocolRouter) must include CORS header.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-1","prompt":"test"}`))
+	req.Header.Set("Origin", "https://byok.gpt-image.vip")
+	req.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, rec.Header().Get("Access-Control-Allow-Credentials"))
+
+	// Session/management paths must not receive wildcard CORS preflight headers.
+	for _, path := range []string{"/api/user/self", "/pg/chat/completions", "/api/mj/test", "/non-relay-check"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodOptions, path, nil)
+		req.Header.Set("Origin", "https://evil.example")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		engine.ServeHTTP(rec, req)
+
+		assert.NotEqual(t, http.StatusNoContent, rec.Code, path)
+		assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"), path)
+	}
+}
