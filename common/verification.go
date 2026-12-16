@@ -11,13 +11,15 @@ import (
 )
 
 type verificationValue struct {
-	code string
-	time time.Time
+	code           string
+	time           time.Time
+	failedAttempts int
 }
 
 const (
-	EmailVerificationPurpose = "v"
-	PasswordResetPurpose     = "r"
+	EmailVerificationPurpose      = "v"
+	PasswordResetPurpose          = "r"
+	MaxVerificationFailedAttempts = 5
 )
 
 var verificationMutex sync.Mutex
@@ -42,6 +44,7 @@ func RegisterVerificationCodeWithKey(key string, code string, purpose string) er
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		// ponytail: use Redis expiry directly; memory is only for installations without Redis.
+		_ = RDB.Del(ctx, "verification_fail:"+purpose+":"+key).Err()
 		return RDB.Set(ctx, "verification:"+purpose+":"+key, code, time.Duration(VerificationValidMinutes)*time.Minute).Err()
 	}
 	verificationMutex.Lock()
@@ -66,8 +69,26 @@ func VerifyCodeWithKey(key string, code string, purpose string) bool {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		value, err := RDB.Get(ctx, "verification:"+purpose+":"+key).Result()
-		return err == nil && code == value
+		codeKey := "verification:" + purpose + ":" + key
+		failKey := "verification_fail:" + purpose + ":" + key
+		value, err := RDB.Get(ctx, codeKey).Result()
+		if err != nil {
+			return false
+		}
+		if code == value {
+			_ = RDB.Del(ctx, failKey).Err()
+			return true
+		}
+		fails, incErr := RDB.Incr(ctx, failKey).Result()
+		if incErr == nil {
+			if fails == 1 {
+				_ = RDB.Expire(ctx, failKey, time.Duration(VerificationValidMinutes)*time.Minute).Err()
+			}
+			if fails >= MaxVerificationFailedAttempts {
+				_ = RDB.Del(ctx, codeKey, failKey).Err()
+			}
+		}
+		return false
 	}
 	verificationMutex.Lock()
 	defer verificationMutex.Unlock()
@@ -76,7 +97,18 @@ func VerifyCodeWithKey(key string, code string, purpose string) bool {
 	if !okay || int(now.Sub(value.time).Seconds()) >= VerificationValidMinutes*60 {
 		return false
 	}
-	return code == value.code
+	if code == value.code {
+		value.failedAttempts = 0
+		verificationMap[purpose+key] = value
+		return true
+	}
+	value.failedAttempts++
+	if value.failedAttempts >= MaxVerificationFailedAttempts {
+		delete(verificationMap, purpose+key)
+	} else {
+		verificationMap[purpose+key] = value
+	}
+	return false
 }
 
 func DeleteKey(key string, purpose string) {
@@ -87,7 +119,7 @@ func DeleteKey(key string, purpose string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := RDB.Del(ctx, "verification:"+purpose+":"+key).Err(); err != nil {
+		if err := RDB.Del(ctx, "verification:"+purpose+":"+key, "verification_fail:"+purpose+":"+key).Err(); err != nil {
 			SysError("failed to delete verification code")
 		}
 		return

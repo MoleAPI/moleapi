@@ -79,6 +79,62 @@ func signedSubscriptionEpayQueryWithPID(tradeNo string, tradeStatus string, mone
 	return query.Encode()
 }
 
+func TestSubscriptionEpayNotifyRejectsWhenWebhookDisabled(t *testing.T) {
+	db := setupSubscriptionEpayTest(t)
+	insertSubscriptionEpayFixtures(t, db, 9105, 9205, 1)
+	order := &model.SubscriptionOrder{
+		UserId:          9205,
+		PlanId:          9105,
+		Money:           7.3,
+		TradeNo:         "subscription-epay-webhook-disabled",
+		PaymentMethod:   "alipay",
+		PaymentProvider: model.PaymentProviderEpay,
+		Status:          common.TopUpStatusPending,
+	}
+	require.NoError(t, order.Insert())
+
+	query := signedSubscriptionEpayQuery(order.TradeNo, epay.StatusTradeSuccess, "7.30")
+	operation_setting.EpayId = ""
+	operation_setting.EpayKey = ""
+	require.False(t, isEpayWebhookEnabled())
+
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/epay/notify?"+query, nil)
+	SubscriptionEpayNotify(context)
+
+	assert.Equal(t, "fail", recorder.Body.String())
+	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo(order.TradeNo).Status)
+}
+
+func TestSubscriptionEpayNotifyRejectsEmptyParamsAndInvalidSignature(t *testing.T) {
+	db := setupSubscriptionEpayTest(t)
+	insertSubscriptionEpayFixtures(t, db, 9106, 9206, 1)
+	order := &model.SubscriptionOrder{
+		UserId:          9206,
+		PlanId:          9106,
+		Money:           7.3,
+		TradeNo:         "subscription-epay-verify-failed",
+		PaymentMethod:   "alipay",
+		PaymentProvider: model.PaymentProviderEpay,
+		Status:          common.TopUpStatusPending,
+	}
+	require.NoError(t, order.Insert())
+
+	empty := httptest.NewRecorder()
+	emptyContext, _ := gin.CreateTestContext(empty)
+	emptyContext.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/epay/notify", nil)
+	SubscriptionEpayNotify(emptyContext)
+	assert.Equal(t, "fail", empty.Body.String())
+
+	unsigned := httptest.NewRecorder()
+	unsignedContext, _ := gin.CreateTestContext(unsigned)
+	unsignedContext.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/epay/notify?pid="+url.QueryEscape(operation_setting.EpayId)+"&out_trade_no="+order.TradeNo+"&money=7.30&trade_status="+epay.StatusTradeSuccess+"&sign=invalid", nil)
+	SubscriptionEpayNotify(unsignedContext)
+	assert.Equal(t, "fail", unsigned.Body.String())
+	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo(order.TradeNo).Status)
+}
+
 func TestSubscriptionEpayNotifyRejectsSignedCallbackForAnotherMerchant(t *testing.T) {
 	db := setupSubscriptionEpayTest(t)
 	insertSubscriptionEpayFixtures(t, db, 9104, 9204, 1)
